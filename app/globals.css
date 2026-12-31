@@ -24,3 +24,7 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+.epu-dark-map canvas.maplibregl-canvas {
+  filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(95%);
+}
