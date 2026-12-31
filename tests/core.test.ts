@@ -16,6 +16,7 @@ import {
   extractHtmlTables,
   normalizeEpuUserName,
   parseDkhpRegisteredCourses,
+  parseEpuExtraRegister,
   parseEpuHtmlAttendance,
   parseEpuHtmlConduct,
   parseEpuHtmlCurriculum,
@@ -265,5 +266,14 @@ describe("Schedule engine & EPU connector", () => {
     assert.equal(dkhp.length, 1);
     assert.equal(dkhp[0].courseName, "Học máy cơ bản");
     assert.equal(dkhp[0].fee, 2235000);
+
+    const extHtml =
+      "<table><tr><th></th><th>STT</th><th>Tên hoạt động ngoại khóa</th><th>Ngày bắt đầu ĐK</th><th>Ngày kết thúc ĐK</th><th>Số lượng đã đăng ký</th><th>File đính kèm</th></tr><tr><td>▸</td><td>1</td><td>EPU Uniform Show</td><td>29/06/2026</td><td>08/07/2026</td><td>140/210</td><td></td></tr><tr><td>▸</td><td>5</td><td>Giải Bóng rổ</td><td>05/08/2026</td><td>06/08/2026</td><td>40/40</td><td></td></tr></table>";
+    const ext = parseEpuExtraRegister(extHtml);
+    assert.equal(ext.length, 2);
+    assert.equal(ext[0].registered, 140);
+    assert.equal(ext[0].capacity, 210);
+    assert.equal(ext[0].full, false);
+    assert.equal(ext[1].full, true);
   });
 });

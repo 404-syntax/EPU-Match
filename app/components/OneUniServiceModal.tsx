@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { SERVICE_PORTAL_LINKS } from "@/lib/epu-links";
 import type { PortalPageData, PortalSnapshot, PublicUser } from "../types";
+import DkhpLoginCard from "./DkhpLoginCard";
 import EpuidCard from "./EpuidCard";
 
 export type OneUniServiceId =
@@ -182,6 +183,9 @@ export default function OneUniServiceModal({
   const [pulling, setPulling] = useState(false);
   const [cardFace, setCardFace] = useState<"front" | "back">("front");
   const [gradeSem, setGradeSem] = useState<string>("ALL");
+  const [remFilter, setRemFilter] = useState<"ALL" | "UNREAD" | "EXPIRED">("ALL");
+  const [extraTab, setExtraTab] = useState<"OPEN" | "REGISTERED">("OPEN");
+  const [showDkhpLogin, setShowDkhpLogin] = useState(false);
 
   const canPull = Boolean(serviceId && PULLABLE_SERVICES.has(serviceId));
   const pageData = serviceId ? portal?.portalPages?.[serviceId] : undefined;
@@ -191,6 +195,7 @@ export default function OneUniServiceModal({
     const id = setTimeout(() => {
       setMsg(null);
       setGradeSem("ALL");
+      setShowDkhpLogin(false);
     }, 0);
     return () => clearTimeout(id);
   }, [serviceId]);
@@ -511,41 +516,89 @@ export default function OneUniServiceModal({
           ) : (serviceId === "tuition" || serviceId === "debt") && portal ? (
             portal.tuition.length === 0 ? (
               <EmptyPortalNotice label="dữ liệu học phí / công nợ" page={pageData} epuActive={portal.epuSessionActive} />
-            ) : (
-              <>
-                <div className="p-3.5 rounded-2xl bg-cyan-500/15 border border-cyan-400/25 flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] text-cyan-200">Công nợ còn phải đóng</p>
-                    <p className="text-lg font-black text-white">
-                      {fmtVnd(
-                        portal.tuition.reduce((s, t) => s + Math.max(0, t.amount - t.paid), 0)
-                      )}
-                    </p>
-                  </div>
-                  <CreditCard className="w-7 h-7 text-cyan-300" />
-                </div>
-                {portal.tuition.map((t) => (
-                  <div key={t.id} className="p-3 rounded-2xl bg-[#162038] border border-white/10 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-bold text-white">{t.description}</p>
-                      <span
-                        className={`text-[9px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                          t.status === "PAID"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-amber-500/20 text-amber-300"
-                        }`}
-                      >
-                        {t.status === "PAID" ? "Đã đóng" : "Chưa đóng"}
-                      </span>
+            ) : (() => {
+              const sems = Array.from(new Set(portal.tuition.map((t) => t.semester)));
+              const filtered = gradeSem === "ALL" ? portal.tuition : portal.tuition.filter((t) => t.semester === gradeSem);
+              const totalDue = filtered.reduce((s, t) => s + Math.max(0, t.amount - t.paid), 0);
+              const totalPaid = filtered.reduce((s, t) => s + t.paid, 0);
+              return (
+                <>
+                  <div className="p-3.5 rounded-2xl bg-cyan-500/15 border border-cyan-400/25 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] text-cyan-200">
+                        {gradeSem === "ALL" ? "Công nợ tất cả các kỳ" : `Công nợ ${gradeSem}`}
+                      </p>
+                      <p className="text-lg font-black text-white">{fmtVnd(totalDue)}</p>
+                      <p className="text-[10px] text-emerald-300">Đã nộp: {fmtVnd(totalPaid)}</p>
                     </div>
-                    <p className="text-[10px] text-zinc-400">
-                      {t.semester} {t.dueDate ? `• Hạn ${t.dueDate}` : ""}
-                    </p>
-                    <p className="text-xs font-semibold text-cyan-300">{fmtVnd(t.amount)}</p>
+                    <CreditCard className="w-7 h-7 text-cyan-300 shrink-0" />
                   </div>
-                ))}
-              </>
-            )
+                  {totalDue > 0 && (
+                    <div className="p-3.5 rounded-2xl bg-indigo-500/15 border border-indigo-400/30 space-y-1.5">
+                      <p className="text-[11px] font-bold text-indigo-200">
+                        Chuyển khoản học phí / học lại / cải thiện
+                      </p>
+                      <p className="text-[10px] text-zinc-300">
+                        Nội dung CK: <code className="text-sky-200">{user.studentId} {user.fullName} HOC PHI</code>
+                      </p>
+                      <p className="text-[10px] text-zinc-300">
+                        Số tiền cần thanh toán: <b className="text-amber-300">{fmtVnd(totalDue)}</b>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(`${user.studentId} ${user.fullName} HOC PHI`);
+                          setMsg({ ok: true, text: "Đã sao chép nội dung chuyển khoản." });
+                        }}
+                        className="px-3 py-1 rounded-full bg-indigo-400 text-black font-bold text-[10px] cursor-pointer"
+                      >
+                        Sao chép nội dung CK
+                      </button>
+                    </div>
+                  )}
+                  {sems.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {["ALL", ...sems].map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setGradeSem(s)}
+                          className={`px-2.5 py-1 rounded-full border text-[10px] font-bold cursor-pointer ${
+                            gradeSem === s
+                              ? "bg-cyan-500/25 border-cyan-400/50 text-cyan-200"
+                              : "bg-black/30 border-white/10 text-zinc-400"
+                          }`}
+                        >
+                          {s === "ALL" ? "Tất cả kỳ" : s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="space-y-2">
+                    {filtered.map((t) => (
+                      <div key={t.id} className="p-3 rounded-2xl bg-[#162038] border border-white/10 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-bold text-white leading-snug">{t.description}</p>
+                          <span
+                            className={`text-[9px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                              t.status === "PAID"
+                                ? "bg-emerald-500/20 text-emerald-300"
+                                : "bg-amber-500/20 text-amber-300"
+                            }`}
+                          >
+                            {t.status === "PAID" ? "Đã nộp" : "Chưa nộp"}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-zinc-400">
+                          {t.semester}{t.dueDate ? ` • ${t.dueDate}` : ""}
+                        </p>
+                        <p className="text-xs font-semibold text-cyan-300">{fmtVnd(t.amount)}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()
           ) : serviceId === "curriculum" && portal ? (
             portal.curriculum.length === 0 ? (
               <EmptyPortalNotice label="dữ liệu chương trình khung" page={pageData} epuActive={portal.epuSessionActive} />
@@ -609,23 +662,129 @@ export default function OneUniServiceModal({
                 ))}
               </div>
             )
-          ) : (serviceId === "achievements" || serviceId === "extra_register") && portal ? (
-            portal.achievements.length === 0 ? (
-              <EmptyPortalNotice label="hoạt động ngoại khóa" page={pageData} epuActive={portal.epuSessionActive} />
-            ) : (
-              <div className="space-y-2.5">
-                {portal.achievements.map((ac) => (
-                  <div key={ac.id} className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 space-y-1">
-                    <p className="font-bold text-amber-200">{ac.title}</p>
-                    <p className="text-[10px] text-zinc-300">
-                      {ac.level} {ac.date ? `• ${ac.date}` : ""}
-                    </p>
-                    <p className="text-[11px] text-zinc-200">{ac.description}</p>
-                  </div>
-                ))}
+          ) : serviceId === "achievements" && portal ? (
+            <div className="space-y-3">
+              <div className="rounded-2xl border border-white/10 bg-[#121a2d] overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-sky-500/15 border-b border-white/10 text-sky-200">
+                      <th className="px-2 py-2 whitespace-nowrap">STT</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Tên hoạt động</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Số buổi</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Điểm danh</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Điểm KT</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Xếp loại</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Khảo sát</th>
+                      <th className="px-2 py-2 whitespace-nowrap">Kết quả</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {portal.achievements.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-3 py-6 text-center text-zinc-400 font-semibold">
+                          Không có dữ liệu hiển thị
+                        </td>
+                      </tr>
+                    ) : (
+                      portal.achievements.map((ac, idx) => (
+                        <tr key={ac.id} className="border-t border-white/5 text-zinc-200">
+                          <td className="px-2 py-2">{idx + 1}</td>
+                          <td className="px-2 py-2 font-semibold text-white">{ac.title}</td>
+                          <td className="px-2 py-2" colSpan={6}>
+                            {ac.description}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
-            )
-          ) : serviceId === "receipt" && portal ? (
+              <div className="flex flex-wrap gap-3 text-[10px] text-zinc-400 px-1">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> Đạt / Đã khảo sát
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block" /> Không đạt / Chưa khảo sát
+                </span>
+              </div>
+            </div>
+          ) : serviceId === "extra_register" && portal ? (() => {
+            const list = (portal.extraActivities ?? []).filter((a) => a.status === extraTab);
+            return (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-black/40 border border-white/10 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setExtraTab("OPEN")}
+                    className={`py-2 rounded-xl cursor-pointer transition ${
+                      extraTab === "OPEN" ? "bg-amber-500/25 text-amber-200" : "text-zinc-400"
+                    }`}
+                  >
+                    Chờ đăng ký ({(portal.extraActivities ?? []).filter((a) => a.status === "OPEN").length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExtraTab("REGISTERED")}
+                    className={`py-2 rounded-xl cursor-pointer transition ${
+                      extraTab === "REGISTERED" ? "bg-emerald-500/25 text-emerald-200" : "text-zinc-400"
+                    }`}
+                  >
+                    Đã đăng ký ({(portal.extraActivities ?? []).filter((a) => a.status === "REGISTERED").length})
+                  </button>
+                </div>
+
+                {list.length === 0 ? (
+                  <EmptyPortalNotice
+                    label={extraTab === "OPEN" ? "hoạt động ngoại khóa chờ đăng ký" : "hoạt động ngoại khóa đã đăng ký"}
+                    page={pageData}
+                    epuActive={portal.epuSessionActive}
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    {list.map((act) => {
+                      const pct = act.capacity > 0 ? Math.min(100, Math.round((act.registered / act.capacity) * 100)) : 0;
+                      return (
+                        <div key={act.id} className="p-3.5 rounded-2xl bg-[#162038] border border-white/10 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-bold text-white leading-snug">{act.name}</p>
+                            <span
+                              className={`text-[9px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                act.status === "REGISTERED"
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : act.full
+                                    ? "bg-rose-500/20 text-rose-300"
+                                    : "bg-sky-500/20 text-sky-300"
+                              }`}
+                            >
+                              {act.status === "REGISTERED" ? "Đã ĐK" : act.full ? "Đã đầy" : "Đang mở"}
+                            </span>
+                          </div>
+                          {(act.startDate || act.endDate) && (
+                            <p className="text-[10px] text-zinc-400">
+                              Đăng ký: {act.startDate} → {act.endDate}
+                            </p>
+                          )}
+                          {act.capacity > 0 && (
+                            <div className="space-y-1">
+                              <div className="h-1.5 rounded-full bg-black/50 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${act.full ? "bg-rose-500" : "bg-amber-400"}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <p className="text-[10px] text-zinc-300">
+                                Số lượng: <b>{act.registered}/{act.capacity}</b>
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })() : serviceId === "receipt" && portal ? (
             portal.receipts.length === 0 ? (
               <EmptyPortalNotice label="phiếu thu tổng hợp" page={pageData} epuActive={portal.epuSessionActive} />
             ) : (
@@ -853,30 +1012,72 @@ export default function OneUniServiceModal({
                 <EmptyPortalNotice label="phiếu khảo sát" page={pageData} epuActive={portal.epuSessionActive} />
               ) : null}
             </>
-          ) : serviceId === "reminder" && portal ? (
-            portal.reminders.length === 0 ? (
-              <EmptyPortalNotice label="ghi chú nhắc nhở từ sv.epu.edu.vn" page={pageData} epuActive={portal.epuSessionActive} />
-            ) : (
-              portal.reminders.map((r) => (
-                <div
-                  key={r.id}
-                  className={`p-3.5 rounded-2xl border space-y-1 ${
-                    r.priority === "HIGH"
-                      ? "bg-rose-950/30 border-rose-400/30"
-                      : "bg-[#162038] border-white/10"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-zinc-200">
-                      {r.targetClass}
-                    </span>
-                    <span className="text-[10px] text-zinc-400">{r.dueAt}</span>
-                  </div>
-                  <p className="font-bold text-white">{r.title}</p>
-                  <p className="text-[11px] text-zinc-300">{r.content}</p>
+          ) : serviceId === "reminder" && portal ? (() => {
+            const list =
+              remFilter === "ALL"
+                ? portal.reminders
+                : portal.reminders.filter((r) => r.filterGroup === remFilter);
+            return (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-black/40 border border-white/10 text-[10px] font-bold">
+                  {(
+                    [
+                      { id: "ALL", label: `Tất cả (${portal.reminders.length})` },
+                      { id: "UNREAD", label: "Mới & chưa xem" },
+                      { id: "EXPIRED", label: "Hết hạn" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setRemFilter(tab.id)}
+                      className={`py-2 rounded-xl cursor-pointer ${
+                        remFilter === tab.id ? "bg-sky-500/25 text-sky-200" : "text-zinc-400"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
                 </div>
-              ))
-            )
+
+                {list.length === 0 ? (
+                  <EmptyPortalNotice label="ghi chú nhắc nhở" page={pageData} epuActive={portal.epuSessionActive} />
+                ) : (
+                  list.map((r) => (
+                    <div
+                      key={r.id}
+                      className={`p-3.5 rounded-2xl border space-y-1 ${
+                        r.priority === "HIGH"
+                          ? "bg-rose-950/35 border-rose-400/40"
+                          : "bg-[#162038] border-white/10"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                            r.priority === "HIGH"
+                              ? "bg-rose-500/25 text-rose-200"
+                              : "bg-white/10 text-zinc-200"
+                          }`}
+                        >
+                          {r.targetClass}
+                        </span>
+                        <span className="text-[10px] text-rose-300 font-semibold">{r.dueAt}</span>
+                      </div>
+                      <p className="font-bold text-white leading-snug">{r.title}</p>
+                      <p className="text-[11px] text-zinc-300 leading-relaxed">{r.content}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })() : serviceId === "profile_update" && portal ? (
+            <div className="space-y-3">
+              {(["academic", "personal"] as const).map((section) => {
+                const fields = portal.studentDetails.filter((field) => field.section === section);
+                return <section key={section} className="rounded-2xl border border-white/10 bg-[#121a2d] p-3.5"><h3 className="mb-3 text-sm font-black text-sky-200">{section === "academic" ? "Thông tin học vấn" : "Thông tin cá nhân"}</h3>{fields.length === 0 ? <p className="text-xs text-zinc-400">Chưa có dữ liệu từ sv.epu.edu.vn.</p> : <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{fields.map((field) => <div key={`${field.label}-${field.value}`} className="rounded-xl bg-white/[0.03] px-3 py-2"><p className="text-[10px] text-zinc-500">{field.label}</p><p className="text-xs font-semibold text-zinc-100">{field.value}</p></div>)}</div>}</section>;
+              })}
+            </div>
           ) : serviceId === "card" ? (
             <EpuidCard
               user={user}
@@ -894,9 +1095,9 @@ export default function OneUniServiceModal({
               onInfo={() => setCardFace((f) => (f === "front" ? "back" : "front"))}
             />
           ) : serviceId === "course_reg" && portal ? (
-            portal.registeredCourses && portal.registeredCourses.length > 0 ? (
+            portal.registeredCourses && portal.registeredCourses.length > 0 && !showDkhpLogin ? (
               <div className="space-y-2.5">
-                <div className="p-3.5 rounded-2xl bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-between">
+                <div className="p-3.5 rounded-2xl bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-between gap-2">
                   <div>
                     <p className="text-[10px] text-indigo-200 font-semibold">
                       Đã đăng ký ({portal.registeredCourses.length} học phần)
@@ -906,6 +1107,13 @@ export default function OneUniServiceModal({
                       {fmtVnd(portal.registeredCourses.reduce((s, c) => s + c.fee, 0))}
                     </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowDkhpLogin(true)}
+                    className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] font-bold text-sky-200 cursor-pointer shrink-0"
+                  >
+                    Cập nhật
+                  </button>
                 </div>
                 {portal.registeredCourses.map((c) => (
                   <div key={c.id} className="p-3 rounded-2xl bg-[#162038] border border-white/10 space-y-1">
@@ -929,14 +1137,14 @@ export default function OneUniServiceModal({
                 ))}
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-[#141d31] border border-white/10 space-y-2">
-                <p className="text-xs font-bold text-white">Đăng ký học phần (dkhp.epu.edu.vn)</p>
-                <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  Chưa lấy được danh sách lớp đã đăng ký tự động từ{" "}
-                  <code className="text-sky-300">dkhp.epu.edu.vn/DangKyHocPhan/ThongTinPortal</code>{" "}
-                  (cổng này yêu cầu phiên riêng / CAPTCHA nếu không có token SSO từ trang chủ trường).
-                </p>
-              </div>
+              <DkhpLoginCard
+                defaultStudentId={user.studentId}
+                onSuccess={async (okText) => {
+                  await onRefreshPortal();
+                  setShowDkhpLogin(false);
+                  setMsg({ ok: true, text: okText });
+                }}
+              />
             )
           ) : (
             <EmptyPortalNotice

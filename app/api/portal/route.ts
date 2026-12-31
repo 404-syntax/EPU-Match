@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { PortalTableSnapshot, ReceiptItem } from "@/app/types";
 import { requirePermission } from "@/lib/auth";
+import { hasDkhpSession } from "@/lib/dkhp-connector";
 import { hasEpuLiveSession } from "@/lib/epu-connector";
 import { hasPermission } from "@/lib/rbac";
 import { ensureUserCollections, getDb } from "@/lib/store";
@@ -84,6 +85,8 @@ export async function GET() {
     receipts: receipts.length > 0 ? receipts : db.receiptsByUser[uid] ?? [],
     receiptsSingle,
     registeredCourses: db.registeredCoursesByUser?.[uid] ?? [],
+    extraActivities: db.extraActivitiesByUser?.[uid] ?? [],
+    studentDetails: db.studentDetailsByUser?.[uid] ?? [],
     forms: canReviewForms
       ? db.forms
       : db.forms.filter((f) => f.userId === uid),
@@ -92,5 +95,6 @@ export async function GET() {
     reminders: db.reminders,
     portalPages: pages,
     epuSessionActive: hasEpuLiveSession(uid),
+    dkhpSessionActive: hasDkhpSession(uid),
   });
 }

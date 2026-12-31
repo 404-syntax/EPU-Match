@@ -54,27 +54,34 @@ export default function RbacPanelModal({
 
   if (!open) return null;
 
-  const handleRoleChange = async (userId: string, role: Role) => {
+  const updateUserFlag = async (
+    userId: string,
+    patch: { role?: Role; suspended?: boolean; isHidden?: boolean; revokeSession?: boolean },
+    okMsg: string
+  ) => {
     setFeedback(null);
     try {
       const res = await fetch("/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, role }),
+        body: JSON.stringify({ userId, ...patch }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setFeedback({ ok: false, text: data?.error?.message ?? "Không đổi được quyền." });
+        setFeedback({ ok: false, text: data?.error?.message ?? "Cập nhật thất bại." });
         return;
       }
       setUsers((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
       if (userId === currentUser.id) onUserUpdated(data.user);
-      setFeedback({ ok: true, text: `Đã cập nhật vai trò ${data.user.email} → ${role}.` });
+      setFeedback({ ok: true, text: okMsg });
       void loadOverview();
     } catch {
       setFeedback({ ok: false, text: "Lỗi kết nối." });
     }
   };
+
+  const handleRoleChange = (userId: string, role: Role) =>
+    updateUserFlag(userId, { role }, `Đã cập nhật vai trò → ${role}.`);
 
   return (
     <div
@@ -242,12 +249,12 @@ export default function RbacPanelModal({
                   </div>
                   <div className="flex items-center gap-2">
                     <label htmlFor={`role-${u.id}`} className="text-[10px] text-zinc-400">
-                      Gán vai trò:
+                      Vai trò:
                     </label>
                     <select
                       id={`role-${u.id}`}
                       value={u.role}
-                      onChange={(e) => handleRoleChange(u.id, e.target.value as Role)}
+                      onChange={(e) => void handleRoleChange(u.id, e.target.value as Role)}
                       className="flex-1 bg-zinc-950 border border-white/15 rounded-xl px-2.5 py-1.5 text-[11px] text-white"
                     >
                       {ALL_ROLES.map((r) => (
@@ -256,6 +263,57 @@ export default function RbacPanelModal({
                         </option>
                       ))}
                     </select>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {u.id !== currentUser.id && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void updateUserFlag(
+                            u.id,
+                            { suspended: !u.suspended },
+                            u.suspended ? `Đã mở khóa ${u.fullName}.` : `Đã khóa ${u.fullName}.`
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${
+                          u.suspended
+                            ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                            : "bg-rose-500/20 border-rose-400/40 text-rose-200"
+                        }`}
+                      >
+                        {u.suspended ? "Mở khóa TK" : "Khóa TK"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateUserFlag(
+                          u.id,
+                          { isHidden: !u.isHidden },
+                          u.isHidden ? `Đã hiện ${u.fullName} trên Match.` : `Đã ẩn danh ${u.fullName} khỏi Match/tìm kiếm.`
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold border cursor-pointer ${
+                        u.isHidden
+                          ? "bg-purple-500/25 border-purple-400/40 text-purple-200"
+                          : "bg-white/5 border-white/15 text-zinc-300"
+                      }`}
+                    >
+                      {u.isHidden ? "Đang ẩn danh" : "Ẩn danh"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateUserFlag(
+                          u.id,
+                          { revokeSession: true },
+                          `Đã thu hồi phiên EPU của ${u.fullName}.`
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-amber-500/15 border-amber-400/30 text-amber-200 cursor-pointer"
+                    >
+                      Thu hồi phiên
+                    </button>
                   </div>
                 </div>
               ))}

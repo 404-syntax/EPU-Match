@@ -120,6 +120,9 @@ export async function POST(req: Request) {
     };
     db.users.push(user);
   } else {
+    if (user.suspended) {
+      return apiError(403, "ACCOUNT_SUSPENDED", "Tài khoản này đã bị Quản trị viên tạm khóa.");
+    }
     // Sync only fields actually returned by sv.epu.edu.vn
     if (realName) {
       user.fullName = realName;
@@ -160,19 +163,20 @@ export async function POST(req: Request) {
 
   if (result.data.grades.length > 0) db.gradesByUser[user.id] = result.data.grades;
   if (result.data.attendance.length > 0) db.attendanceByUser[user.id] = result.data.attendance;
+  if (result.data.studentDetails.length > 0) db.studentDetailsByUser[user.id] = result.data.studentDetails;
   if (result.data.tuition.length > 0) db.tuitionByUser[user.id] = result.data.tuition;
   if (result.data.curriculum.length > 0) db.curriculumByUser[user.id] = result.data.curriculum;
   if (result.data.conduct.length > 0) db.conductByUser[user.id] = result.data.conduct;
   if (result.data.achievements.length > 0) db.achievementsByUser[user.id] = result.data.achievements;
+  if (result.data.extraActivities.length > 0) {
+    db.extraActivitiesByUser[user.id] = result.data.extraActivities;
+  }
   if (result.data.receipts.length > 0) db.receiptsByUser[user.id] = result.data.receipts;
   if (result.data.registeredCourses.length > 0) {
     db.registeredCoursesByUser[user.id] = result.data.registeredCourses;
   }
   if (result.data.reminders.length > 0) {
-    const seen = new Set(db.reminders.map((r) => r.title));
-    for (const rm of result.data.reminders) {
-      if (!seen.has(rm.title)) db.reminders.unshift(rm);
-    }
+    db.reminders = result.data.reminders;
   }
   db.portalPagesByUser[user.id] = {
     ...(db.portalPagesByUser[user.id] ?? {}),

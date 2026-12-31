@@ -18,6 +18,8 @@ export function toPublicUser(user: StoredUser): PublicUser {
     initials: user.initials,
     role: user.role,
     permissions: getPermissionsForRole(user.role),
+    suspended: Boolean(user.suspended),
+    isHidden: Boolean(user.isHidden),
     campus: user.campus,
     major: user.major,
     year: user.year,
@@ -78,6 +80,12 @@ export async function requireUser(): Promise<
     return {
       user: null,
       error: apiError(401, "UNAUTHORIZED", "Bạn cần đăng nhập để thực hiện thao tác này."),
+    };
+  }
+  if (user.suspended) {
+    return {
+      user: null,
+      error: apiError(403, "ACCOUNT_SUSPENDED", "Tài khoản này đã bị Quản trị viên tạm khóa."),
     };
   }
   return { user, error: null };

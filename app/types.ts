@@ -31,6 +31,8 @@ export interface PublicUser {
   initials: string;
   role: Role;
   permissions: Permission[];
+  suspended?: boolean;
+  isHidden?: boolean;
   campus: CampusCode;
   major: string;
   year: string;
@@ -232,6 +234,19 @@ export interface RegisteredCourseItem {
   classStatus: string;
 }
 
+export interface ExtraActivityItem {
+  id: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  registered: number;
+  capacity: number;
+  role?: string;
+  semester?: string;
+  status: "OPEN" | "REGISTERED";
+  full?: boolean;
+}
+
 export interface ConductRecord {
   id: string;
   semester: string;
@@ -303,6 +318,7 @@ export interface ReminderItem {
   authorName: string;
   authorRole: Role;
   priority: "HIGH" | "NORMAL";
+  filterGroup?: "UNREAD" | "EXPIRED";
   createdAt: string;
 }
 
@@ -332,6 +348,12 @@ export interface PortalPageData {
   summaryLines: string[];
 }
 
+export interface StudentDetailField {
+  label: string;
+  value: string;
+  section: "academic" | "personal";
+}
+
 export interface PortalSnapshot {
   grades: GradeItem[];
   gpa4: number;
@@ -345,12 +367,15 @@ export interface PortalSnapshot {
   receipts: ReceiptItem[];
   receiptsSingle: ReceiptItem[];
   registeredCourses: RegisteredCourseItem[];
+  extraActivities: ExtraActivityItem[];
+  studentDetails: StudentDetailField[];
   forms: FormRequest[];
   news: NewsItem[];
   surveys: SurveyItem[];
   reminders: ReminderItem[];
   portalPages: Record<string, PortalPageData>;
   epuSessionActive: boolean;
+  dkhpSessionActive?: boolean;
 }
 
 export interface ApiErrorBody {

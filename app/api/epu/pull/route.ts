@@ -58,16 +58,15 @@ export async function POST(req: Request) {
   }
   if (res.grades?.length) db.gradesByUser[uid] = res.grades;
   if (res.attendance?.length) db.attendanceByUser[uid] = res.attendance;
+  if (res.studentDetails?.length) db.studentDetailsByUser[uid] = res.studentDetails;
   if (res.tuition?.length) db.tuitionByUser[uid] = res.tuition;
   if (res.curriculum?.length) db.curriculumByUser[uid] = res.curriculum;
   if (res.conduct?.length) db.conductByUser[uid] = res.conduct;
   if (res.achievements?.length) db.achievementsByUser[uid] = res.achievements;
+  if (res.extraActivities?.length) db.extraActivitiesByUser[uid] = res.extraActivities;
   if (res.receipts?.length) db.receiptsByUser[uid] = res.receipts;
   if (res.reminders?.length) {
-    const existingIds = new Set(db.reminders.map((r) => r.title));
-    for (const r of res.reminders) {
-      if (!existingIds.has(r.title)) db.reminders.unshift(r);
-    }
+    db.reminders = res.reminders;
   }
   persistDb(db);
 

@@ -10,6 +10,7 @@ import type {
   Conversation,
   CurriculumItem,
   EpuSyncStatus,
+  ExtraActivityItem,
   FormRequest,
   GradeItem,
   LocketPost,
@@ -22,6 +23,7 @@ import type {
   ReminderItem,
   Role,
   ScheduleSlot,
+  StudentDetailField,
   SurveyItem,
   ThemeId,
   TuitionItem,
@@ -40,6 +42,8 @@ export interface StoredUser {
   fullName: string;
   initials: string;
   role: Role;
+  suspended?: boolean;
+  isHidden?: boolean;
   campus: CampusCode;
   major: string;
   year: string;
@@ -77,6 +81,8 @@ export interface DatabaseSchema {
   achievementsByUser: Record<string, AchievementItem[]>;
   receiptsByUser: Record<string, ReceiptItem[]>;
   registeredCoursesByUser: Record<string, RegisteredCourseItem[]>;
+  extraActivitiesByUser: Record<string, ExtraActivityItem[]>;
+  studentDetailsByUser: Record<string, StudentDetailField[]>;
   portalPagesByUser: Record<string, Record<string, PortalPageData>>;
   metrics: {
     totalVisits: number;
@@ -226,6 +232,8 @@ function createSeedDb(): DatabaseSchema {
     achievementsByUser: { [owner.id]: [] },
     receiptsByUser: { [owner.id]: [] },
     registeredCoursesByUser: { [owner.id]: [] },
+    extraActivitiesByUser: { [owner.id]: [] },
+    studentDetailsByUser: { [owner.id]: [] },
     portalPagesByUser: { [owner.id]: {} },
     metrics: {
       totalVisits: 1,
@@ -306,6 +314,10 @@ export function ensureUserCollections(db: DatabaseSchema, user: StoredUser): voi
   if (!db.receiptsByUser[user.id]) db.receiptsByUser[user.id] = defaults.receipts;
   if (!db.registeredCoursesByUser) db.registeredCoursesByUser = {};
   if (!db.registeredCoursesByUser[user.id]) db.registeredCoursesByUser[user.id] = [];
+  if (!db.extraActivitiesByUser) db.extraActivitiesByUser = {};
+  if (!db.extraActivitiesByUser[user.id]) db.extraActivitiesByUser[user.id] = [];
+  if (!db.studentDetailsByUser) db.studentDetailsByUser = {};
+  if (!db.studentDetailsByUser[user.id]) db.studentDetailsByUser[user.id] = [];
   if (!db.portalPagesByUser) db.portalPagesByUser = {};
   if (!db.portalPagesByUser[user.id]) db.portalPagesByUser[user.id] = {};
   if (!db.metrics) db.metrics = { totalVisits: 0, activeUsers: {} };

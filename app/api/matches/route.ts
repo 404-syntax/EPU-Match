@@ -20,9 +20,9 @@ export async function GET(req: Request) {
   const userSlots = db.schedules[auth.user.id]?.slots ?? [];
   const matchedIds = db.matches[auth.user.id] ?? [];
 
-  // Real users only — no fake seeded people
+  // Real users only — exclude self, suspended, and stealth/hidden accounts
   let candidates = db.users
-    .filter((u) => u.id !== auth.user.id)
+    .filter((u) => u.id !== auth.user.id && !u.suspended && !u.isHidden)
     .map((u) => {
       const profile = userToMatchProfile(u);
       const peerSlots = db.schedules[u.id]?.slots ?? [];

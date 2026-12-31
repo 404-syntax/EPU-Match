@@ -46,6 +46,9 @@ export async function POST(req: Request) {
       "Email hoặc mật khẩu không đúng. Hãy đăng nhập trực tiếp bằng tài khoản sv.epu.edu.vn."
     );
   }
+  if (user.suspended) {
+    return apiError(403, "ACCOUNT_SUSPENDED", "Tài khoản này đã bị Quản trị viên tạm khóa.");
+  }
 
   ensureUserCollections(db, user);
   persistDb(db);

@@ -7,6 +7,7 @@ import type {
   CampusCode,
   ConductRecord,
   CurriculumItem,
+  ExtraActivityItem,
   GradeItem,
   PortalPageData,
   PortalTableSnapshot,
@@ -14,6 +15,7 @@ import type {
   RegisteredCourseItem,
   ReminderItem,
   ScheduleSlot,
+  StudentDetailField,
   TuitionItem,
 } from "../app/types";
 import { parseJsonSchedule, periodRangeToTimes } from "./schedule";
@@ -75,6 +77,7 @@ export interface EpuStudentProfile {
 
 export interface EpuLiveDataPayload {
   profile: EpuStudentProfile;
+  studentDetails: StudentDetailField[];
   slots: ScheduleSlot[];
   grades: GradeItem[];
   attendance: AttendanceItem[];
@@ -82,6 +85,7 @@ export interface EpuLiveDataPayload {
   curriculum: CurriculumItem[];
   conduct: ConductRecord[];
   achievements: AchievementItem[];
+  extraActivities: ExtraActivityItem[];
   receipts: ReceiptItem[];
   registeredCourses: RegisteredCourseItem[];
   reminders: ReminderItem[];
@@ -718,6 +722,34 @@ export function parseEpuStudentProfile(html: string): EpuStudentProfile {
   return { fullName, studentId, className, major, year, dob, faculty, avatarUrl };
 }
 
+export function parseEpuStudentDetails(html: string): StudentDetailField[] {
+  const out: StudentDetailField[] = [];
+  const seen = new Set<string>();
+  const add = (label: string, value: string, section: "academic" | "personal") => {
+    const cleanLabel = decodeHtmlEntities(label).replace(/\s+/g, " ").trim().replace(/[:：]+$/, "");
+    const cleanValue = decodeHtmlEntities(value).replace(/\s+/g, " ").trim();
+    if (!cleanLabel || !cleanValue || cleanValue === "-" || cleanValue === "--" || /mật khẩu|password|token|captcha/i.test(cleanLabel)) return;
+    const key = `${section}|${cleanLabel}|${cleanValue}`.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ label: cleanLabel.slice(0, 100), value: cleanValue.slice(0, 240), section });
+  };
+  const sectionFor = (text: string): "academic" | "personal" => /học vấn|học tập|lớp hành chính|khoa|ngành|chuyên ngành|cố vấn|đào tạo/i.test(text) ? "academic" : "personal";
+  for (const row of html.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? []) {
+    const cells = (row.match(/<(?:th|td)[^>]*>[\s\S]*?<\/(?:th|td)>/gi) ?? []).map((cell) => stripTags(cell)).filter(Boolean);
+    if (cells.length >= 2) {
+      const section = sectionFor(cells.join(" "));
+      for (let i = 0; i + 1 < cells.length; i += 2) add(cells[i], cells[i + 1], section);
+    }
+  }
+  for (const group of html.match(/<(?:div|p|li)[^>]*>[\s\S]*?<\/(?:div|p|li)>/gi) ?? []) {
+    const label = group.match(/<(?:label|strong|b)[^>]*>([\s\S]*?)<\/(?:label|strong|b)>/i)?.[1];
+    const input = group.match(/<(?:input|textarea)[^>]*\bvalue\s*=\s*["']([^"']*)/i)?.[1];
+    if (label && input) add(stripTags(label), input, sectionFor(stripTags(group)));
+  }
+  for (const match of html.matchAll(/<label[^>]*>([\s\S]*?)<\/label>[\s\S]{0,500}?<(?:input|textarea)[^>]*\bvalue\s*=\s*["']([^"']*)/gi)) add(stripTags(match[1]), match[2], sectionFor(stripTags(match[1])));
+  return out;
+}
 export function parseEpuHtmlSchedule(html: string, defaultCampus: CampusCode = "CS1"): ScheduleSlot[] {
   const slots: ScheduleSlot[] = [];
   const rowMatches = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
@@ -951,6 +983,68 @@ export function parseEpuHtmlAttendance(html: string): AttendanceItem[] {
   return items;
 }
 
+// Parse real Cong No rows returned by POST /SinhVien/GetDanhSachCongNoSinhVien
+export function parseEpuCongNoHtml(html: string, semesterLabel: string): TuitionItem[] {
+  const items: TuitionItem[] = [];
+  const seen = new Set<string>();
+  const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
+  for (const row of rows) {
+    const cells = (row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) ?? []).map(stripTags);
+    if (cells.length < 6) continue;
+    const joined = cells.join(" ");
+    if (/không có dữ liệu|không tìm thấy|tổng cộng/i.test(joined)) continue;
+
+    // Match course fee rows: [STT, Mã, Tên môn, TC, Trạng thái ĐK, Mức phí, Đã nộp, ...]
+    const code = (cells[1] ?? "").trim();
+    const desc = (cells[2] ?? "").trim();
+    if (!desc || desc.length < 3 || /^\d+$/.test(desc)) continue;
+    const moneyNums = cells.map(parseMoneyVnd).filter((n) => n >= 10_000 && n < 200_000_000);
+    if (moneyNums.length === 0) continue;
+
+    const amount = moneyNums[0];
+    const isPaidText = /đã nộp|đã thanh toán/i.test(joined);
+    const paid = moneyNums.length >= 2 ? moneyNums[1] : isPaidText ? amount : 0;
+    const status: TuitionItem["status"] =
+      paid >= amount || isPaidText ? "PAID" : paid > 0 ? "PARTIAL" : "UNPAID";
+    const dedupKey = `${semesterLabel}:${code}:${desc}:${amount}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    const dateStr = cells.find((c) => /\d{2}\/\d{2}\/\d{4}/.test(c)) ?? "";
+
+    items.push({
+      id: `epu-cn-${crypto.randomUUID().slice(0, 8)}`,
+      semester: semesterLabel,
+      description: desc.slice(0, 180),
+      amount,
+      paid: status === "PAID" ? amount : paid,
+      dueDate: dateStr,
+      status,
+    });
+  }
+  return items;
+}
+
+async function fetchEpuDots(
+  portalUrl: string,
+  cookieMap: Map<string, string>
+): Promise<{ id: string; name: string }[]> {
+  const r = await fetchPortalPath(portalUrl, cookieMap, "/SinhVien/GetDotTheoSinhVien", {
+    method: "POST",
+    contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+    body: "",
+  });
+  if (r.status !== 200) return [];
+  try {
+    const arr = JSON.parse(r.body) as unknown;
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((x): x is { Id: number; TenDot: string } => Boolean(x && typeof x === "object" && "Id" in x && "TenDot" in x))
+      .map((x) => ({ id: String(x.Id), name: String(x.TenDot).trim() }));
+  } catch {
+    return [];
+  }
+}
+
 export function parseEpuHtmlTuition(html: string): TuitionItem[] {
   const items: TuitionItem[] = [];
   for (const tbl of extractHtmlTables(html)) {
@@ -979,71 +1073,80 @@ export function parseEpuHtmlTuition(html: string): TuitionItem[] {
   return items;
 }
 
-// Exact parser matching real sv.epu.edu.vn/chuong-trinh-khung-theo-khoi-kien-thuc.html
-// Columns: STT | Học kỳ | Tên môn học/Học phần | Mã HP | ... | Số TC [7] | LT [8] | TH [9] | Đạt [10]
 export function parseEpuHtmlCurriculum(html: string): CurriculumItem[] {
   const items: CurriculumItem[] = [];
   let category: "REQUIRED" | "ELECTIVE" = "REQUIRED";
 
-  const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
-  for (const row of rows) {
-    const rawCells = row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) ?? [];
-    if (rawCells.length === 0) continue;
-    const cells = rawCells.map(stripTags);
-    const joined = cells.join(" ");
+  // Split by tables so when pIsHocKy=true we infer semester numbers from each table's preceding heading
+  const tableRegex = /<table[\s\S]*?<\/table>/gi;
+  let tableIdx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tableRegex.exec(html)) !== null) {
+    tableIdx++;
+    const before = html.slice(Math.max(0, match.index - 400), match.index);
+    const headingSem = before.match(/(?:Học\s*kỳ|HK)\s*(\d{1,2})/i);
+    const inferredSem = headingSem ? Number(headingSem[1]) : tableIdx;
+    const tblHtml = match[0];
 
-    if (/học phần tự chọn|khối kiến thức tự chọn/i.test(joined)) {
-      category = "ELECTIVE";
-      continue;
-    }
-    if (/học phần bắt buộc|khối kiến thức bắt buộc/i.test(joined)) {
-      category = "REQUIRED";
-      continue;
-    }
-    if (rawCells.length < 8) continue;
+    const rows = tblHtml.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
+    for (const row of rows) {
+      const rawCells = row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) ?? [];
+      if (rawCells.length === 0) continue;
+      const cells = rawCells.map(stripTags);
+      const joined = cells.join(" ");
 
-    // 11–12 column real EPU schema: [1]=semester, [2]=name, [3]=code, [7]=credits, [8]=LT, [9]=TH, [10]=Đạt
-    if (rawCells.length >= 10) {
-      const semNum = Number((cells[1] ?? "").replace(/[^\d]/g, ""));
-      const courseName = (cells[2] ?? "").replace(/\*/g, "").trim();
-      const courseCode = (cells[3] ?? "").trim();
-      const credits = Number((cells[7] ?? "").replace(/[^\d]/g, ""));
-      if (courseName && courseCode && semNum >= 1 && semNum <= 14 && credits > 0 && credits <= 15) {
-        const theoryHours = Number((cells[8] ?? "0").replace(/[^\d]/g, "")) || 0;
-        const labHours = Number((cells[9] ?? "0").replace(/[^\d]/g, "")) || 0;
-        const passedCellHtml = rawCells[10] ?? "";
-        const isDone = /check|tick|dat|ok|success|green|fa-check|<img|<svg|✓|✔/i.test(passedCellHtml);
-        items.push({
-          id: `epu-c-${crypto.randomUUID().slice(0, 8)}`,
-          semester: semNum,
-          courseCode: courseCode.slice(0, 24),
-          courseName: courseName.slice(0, 120),
-          credits,
-          theoryHours,
-          labHours,
-          category,
-          status: isDone ? "DONE" : "PENDING",
-        });
+      if (/học phần tự chọn|khối kiến thức tự chọn/i.test(joined)) {
+        category = "ELECTIVE";
         continue;
       }
-    }
+      if (/học phần bắt buộc|khối kiến thức bắt buộc/i.test(joined)) {
+        category = "REQUIRED";
+        continue;
+      }
+      if (rawCells.length < 8) continue;
 
-    // Fallback compact schema: [1]=code, [2]=name, [3]=credits
-    const courseCode = cells[1]?.trim();
-    const courseName = cells[2]?.trim();
-    const credits = Number(cells[3]?.replace(/[^\d]/g, ""));
-    if (!courseCode || !courseName || !Number.isFinite(credits) || credits <= 0 || credits > 15) {
-      continue;
+      if (rawCells.length >= 10) {
+        const rawSem = Number((cells[1] ?? "").replace(/[^\d]/g, ""));
+        const semNum = rawSem >= 1 && rawSem <= 14 ? rawSem : inferredSem;
+        const courseName = (cells[2] ?? "").replace(/\*/g, "").trim();
+        const courseCode = (cells[3] ?? "").trim();
+        const credits = Number((cells[7] ?? "").replace(/[^\d]/g, ""));
+        if (courseName && courseCode && credits > 0 && credits <= 15) {
+          const theoryHours = Number((cells[8] ?? "0").replace(/[^\d]/g, "")) || 0;
+          const labHours = Number((cells[9] ?? "0").replace(/[^\d]/g, "")) || 0;
+          const passedCellHtml = rawCells[10] ?? "";
+          const isDone = /check|tick|dat|ok|success|green|fa-check|<svg|✓|✔/i.test(passedCellHtml);
+          items.push({
+            id: `epu-c-${crypto.randomUUID().slice(0, 8)}`,
+            semester: semNum,
+            courseCode: courseCode.slice(0, 24),
+            courseName: courseName.slice(0, 120),
+            credits,
+            theoryHours,
+            labHours,
+            category,
+            status: isDone ? "DONE" : "PENDING",
+          });
+          continue;
+        }
+      }
+
+      const courseCode = cells[1]?.trim();
+      const courseName = cells[2]?.trim();
+      const credits = Number(cells[3]?.replace(/[^\d]/g, ""));
+      if (!courseCode || !courseName || !Number.isFinite(credits) || credits <= 0 || credits > 15) {
+        continue;
+      }
+      items.push({
+        id: `epu-c-${crypto.randomUUID().slice(0, 8)}`,
+        semester: inferredSem,
+        courseCode: courseCode.slice(0, 24),
+        courseName: courseName.slice(0, 120),
+        credits,
+        category,
+        status: /đạt|hoàn thành/i.test(joined) ? "DONE" : "PENDING",
+      });
     }
-    items.push({
-      id: `epu-c-${crypto.randomUUID().slice(0, 8)}`,
-      semester: 1,
-      courseCode: courseCode.slice(0, 24),
-      courseName: courseName.slice(0, 120),
-      credits,
-      category,
-      status: /đạt|hoàn thành/i.test(joined) ? "DONE" : "PENDING",
-    });
   }
   return items;
 }
@@ -1139,6 +1242,86 @@ export function parseEpuHtmlConduct(html: string): ConductRecord[] {
   return items.filter((r) => r.score > 0 || r.rank !== "—");
 }
 
+// Exact parser matching real sv.epu.edu.vn/sinh-vien-dang-ky-hoat-dong-ngoai-khoa.html
+// Supports both HTML tables and Kendo Grid JSON arrays.
+// Columns: (>) | STT | Tên hoạt động ngoại khóa | (Vai trò) | Ngày bắt đầu ĐK | Ngày kết thúc ĐK | Số lượng đã đăng ký (e.g. 125/150) | File đính kèm
+export function parseEpuExtraRegister(raw: string): ExtraActivityItem[] {
+  const items: ExtraActivityItem[] = [];
+  const trimmed = raw.trim();
+
+  // 1. JSON payload from Kendo Grid / AJAX endpoint
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const list = Array.isArray(parsed)
+        ? parsed
+        : (parsed as Record<string, unknown>)?.Data ??
+          (parsed as Record<string, unknown>)?.data ??
+          [];
+      if (Array.isArray(list)) {
+        for (const rec of list) {
+          if (!rec || typeof rec !== "object") continue;
+          const o = rec as Record<string, unknown>;
+          const name = String(o.TenHoatDong ?? o.TenHoatDongNgoaiKhoa ?? o.name ?? "").trim();
+          if (!name) continue;
+          const reg = Number(o.SoLuongDaDangKy ?? o.DaDangKy ?? 0) || 0;
+          const cap = Number(o.SoLuongToiDa ?? o.SiSoToiDa ?? o.ChiTieu ?? 0) || 0;
+          const ratioMatch = String(o.SoLuong ?? "").match(/(\d+)\s*\/\s*(\d+)/);
+          const registered = ratioMatch ? Number(ratioMatch[1]) : reg;
+          const capacity = ratioMatch ? Number(ratioMatch[2]) : cap;
+          items.push({
+            id: `ext-${crypto.randomUUID().slice(0, 8)}`,
+            name: name.slice(0, 180),
+            startDate: String(o.NgayBatDauDK ?? o.TuNgay ?? "").slice(0, 24),
+            endDate: String(o.NgayKetThucDK ?? o.DenNgay ?? "").slice(0, 24),
+            registered,
+            capacity,
+            role: o.VaiTro ? String(o.VaiTro).slice(0, 60) : undefined,
+            status: o.DaDangKy === true || /đã đăng ký/i.test(String(o.TrangThai ?? "")) ? "REGISTERED" : "OPEN",
+            full: capacity > 0 && registered >= capacity,
+          });
+        }
+        return items;
+      }
+    } catch {
+      // fall through to HTML table parser
+    }
+  }
+
+  // 2. HTML table rows
+  for (const tbl of extractHtmlTables(raw)) {
+    const h = tbl.headers.join(" ").toLowerCase();
+    if (!h.includes("tên hoạt động")) continue;
+    const hasRole = h.includes("vai trò");
+    for (const cells of tbl.rows) {
+      if (cells.length < 5 || /không có dữ liệu/i.test(cells.join(" "))) continue;
+      // Offset when leading arrow column is present (empty or "▸")
+      const shift = /^\d+$/.test((cells[0] ?? "").trim()) ? 0 : 1;
+      const name = (cells[shift + 1] ?? "").trim();
+      if (!name || name.length < 4) continue;
+      const dateOffset = hasRole ? shift + 3 : shift + 2;
+      const startDate = (cells[dateOffset] ?? "").trim();
+      const endDate = (cells[dateOffset + 1] ?? "").trim();
+      const ratioStr = (cells[dateOffset + 2] ?? "").trim();
+      const ratioMatch = ratioStr.match(/(\d+)\s*\/\s*(\d+)/);
+      const registered = ratioMatch ? Number(ratioMatch[1]) : 0;
+      const capacity = ratioMatch ? Number(ratioMatch[2]) : 0;
+      items.push({
+        id: `ext-${crypto.randomUUID().slice(0, 8)}`,
+        name: name.slice(0, 180),
+        startDate: startDate.slice(0, 24),
+        endDate: endDate.slice(0, 24),
+        registered,
+        capacity,
+        role: hasRole ? (cells[shift + 2] ?? "").trim() || undefined : undefined,
+        status: "OPEN",
+        full: capacity > 0 && registered >= capacity,
+      });
+    }
+  }
+  return items;
+}
+
 export function parseEpuHtmlActivities(html: string): AchievementItem[] {
   const items: AchievementItem[] = [];
   for (const tbl of extractHtmlTables(html)) {
@@ -1226,6 +1409,56 @@ export function parseEpuHtmlReceipts(html: string): ReceiptItem[] {
     }
   }
   return items;
+}
+
+// Parse real reminders returned by POST /SinhVien/GetDanhSachThongBaoNhacNho
+export function parseEpuNhacNhoHtml(
+  html: string,
+  filterGroup: "UNREAD" | "EXPIRED"
+): ReminderItem[] {
+  const items: ReminderItem[] = [];
+  const seen = new Set<string>();
+  const now = new Date().toISOString();
+
+  // Split by card/item blocks or PMT-EMS headings
+  const chunks = html.split(/(?=<div[^>]*class="[^"]*(?:item|card|box-thongbao|nhacnho|panel|row-item)[^"]*"[^>]*>)/i);
+  const candidates = chunks.length > 1 ? chunks : [html];
+
+  for (const chunk of candidates) {
+    const text = stripTags(chunk);
+    if (!/PMT-EMS|Thông báo|Lịch học thay đổi|tỷ lệ vắng/i.test(text)) continue;
+
+    // Extract individual PMT-EMS entries when bundled inside one chunk
+    const parts = text.split(/(?=PMT-EMS\s)/g).filter((p) => p.trim().length > 12);
+    for (const part of parts) {
+      const cleaned = part.replace(/Xem chi tiết/gi, "").replace(/\s+/g, " ").trim();
+      const dateMatch = cleaned.match(/\d{2}\/\d{2}\/\d{4}(?:\s*-\s*\d{2}\/\d{2}\/\d{4})?/);
+      const dueAt = dateMatch ? dateMatch[0] : now.slice(0, 10);
+      const titleSplit = cleaned.split(/Trường Đại học Điện lực/i);
+      const title = (titleSplit[0] || cleaned).replace(/\s*-\s*$/, "").trim().slice(0, 160);
+      const content = (titleSplit[1] ? `Trường Đại học Điện lực ${titleSplit[1]}` : cleaned).trim().slice(0, 320);
+      if (title.length < 6) continue;
+      const key = `${filterGroup}:${title}:${content.slice(0, 60)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      items.push({
+        id: `epu-rm-${crypto.randomUUID().slice(0, 8)}`,
+        title,
+        content,
+        dueAt,
+        targetClass: filterGroup === "EXPIRED" ? "Hết hạn" : "Mới & chưa xem",
+        authorName: "sv.epu.edu.vn",
+        authorRole: "ADMIN",
+        priority: /vắng quá|quá 20%|nghỉ quá|cấm thi|lịch học thay đổi/i.test(`${title} ${content}`)
+          ? "HIGH"
+          : "NORMAL",
+        filterGroup,
+        createdAt: now,
+      });
+    }
+  }
+  return items.slice(0, 60);
 }
 
 export function parseEpuHtmlReminders(html: string): ReminderItem[] {
@@ -1364,6 +1597,8 @@ export async function fetchSingleEpuService(
   curriculum?: CurriculumItem[];
   conduct?: ConductRecord[];
   achievements?: AchievementItem[];
+  extraActivities?: ExtraActivityItem[];
+  studentDetails?: StudentDetailField[];
   receipts?: ReceiptItem[];
   reminders?: ReminderItem[];
   message: string;
@@ -1410,26 +1645,104 @@ export async function fetchSingleEpuService(
     }
   }
 
-  // Auto-discover & invoke AJAX endpoints for curriculum (`chuong-trinh-khung`)
+  // Exact live AJAX loader for Chương trình khung (`CTK_ChuongTrinhKhungTheoKhoiKienThucDetail`)
   let curriculum: CurriculumItem[] | undefined;
   if (serviceId === "curriculum") {
     curriculum = parseEpuHtmlCurriculum(r.body);
     if (curriculum.length === 0) {
+      const idMatch =
+        r.body.match(/id=["']IDCTKStr["'][^>]*value=["']([^"']+)["']/i) ||
+        r.body.match(/value=["']([^"']+)["'][^>]*id=["']IDCTKStr["']/i);
+      const pIDStr = idMatch?.[1] ?? "";
+      const ax = await fetchPortalPath(
+        portalUrl,
+        cookieMap,
+        "/SinhVien/CTK_ChuongTrinhKhungTheoKhoiKienThucDetail",
+        {
+          method: "POST",
+          contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+          body: new URLSearchParams({
+            pIDStr,
+            pIsHocKy: "true",
+            pIsPrint: "false",
+          }).toString(),
+        }
+      );
+      if (ax.status === 200 && ax.body.length > 50) {
+        const parsed = parseEpuHtmlCurriculum(ax.body);
+        if (parsed.length > 0) {
+          curriculum = parsed;
+          effectiveBody = ax.body;
+        }
+      }
+    }
+  }
+
+  // Exact live per-semester AJAX loader for Công nợ & Thanh toán học phí
+  let tuition: TuitionItem[] | undefined;
+  if (serviceId === "debt" || serviceId === "tuition") {
+    const dots = await fetchEpuDots(portalUrl, cookieMap);
+    const collected: TuitionItem[] = [];
+    for (const dot of dots.slice(-9)) {
+      const ax = await fetchPortalPath(portalUrl, cookieMap, "/SinhVien/GetDanhSachCongNoSinhVien", {
+        method: "POST",
+        contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+        body: new URLSearchParams({ pIdDot: dot.id, pLoaiCongNo: "0", k: "" }).toString(),
+      });
+      if (ax.status === 200 && ax.body.length > 100) {
+        collected.push(...parseEpuCongNoHtml(ax.body, dot.name));
+      }
+    }
+    tuition = collected.length > 0 ? collected : parseEpuHtmlTuition(r.body);
+  }
+
+  // Exact live per-semester AJAX loader for Khấu trừ dư nợ
+  let debtOffsetTables: PortalTableSnapshot[] | undefined;
+  if (serviceId === "debt_offset") {
+    const dots = await fetchEpuDots(portalUrl, cookieMap);
+    const tables: PortalTableSnapshot[] = [];
+    for (const dot of dots.slice(-6)) {
+      const ax = await fetchPortalPath(
+        portalUrl,
+        cookieMap,
+        "/SinhVienThanhToan/KhauTruDuNo_GetChiTietCongNoHocPhi",
+        {
+          method: "POST",
+          contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+          body: new URLSearchParams({ pIDDot: dot.id }).toString(),
+        }
+      );
+      if (ax.status === 200) {
+        for (const t of extractHtmlTables(ax.body)) {
+          const nonEmpty = t.rows.filter((row) => !/không tìm thấy/i.test(row.join(" ")));
+          if (nonEmpty.length > 0) {
+            tables.push({ headers: [`Kỳ ${dot.name}`, ...t.headers], rows: nonEmpty.map((rw) => [dot.name, ...rw]) });
+          }
+        }
+      }
+    }
+    debtOffsetTables = tables;
+  }
+
+  let extraActivities: ExtraActivityItem[] | undefined;
+  if (serviceId === "extra_register") {
+    extraActivities = parseEpuExtraRegister(r.body);
+    if (extraActivities.length === 0) {
       const urls = new Set<string>();
-      for (const m of r.body.matchAll(/["'](\/(?:SinhVien|SinhVienTraCuu|ChuongTrinhKhung)\/[A-Za-z0-9_]+)["']/g)) {
+      for (const m of r.body.matchAll(/["'](\/(?:SinhVien|HoatDongNgoaiKhoa|SinhVienTraCuu)\/[A-Za-z0-9_]+)["']/g)) {
         urls.add(m[1]);
       }
       for (const u of urls) {
-        if (!/chuong|khung|ctk|hocphan/i.test(u)) continue;
+        if (!/hoatdong|ngoaikhoa|hdnk/i.test(u)) continue;
         const ax = await fetchPortalPath(portalUrl, cookieMap, u, {
           method: "POST",
           contentType: "application/x-www-form-urlencoded; charset=UTF-8",
           body: "",
         });
-        if (ax.status === 200 && ax.body.length > 50) {
-          const parsed = parseEpuHtmlCurriculum(ax.body);
+        if (ax.status === 200 && ax.body.length > 20) {
+          const parsed = parseEpuExtraRegister(ax.body);
           if (parsed.length > 0) {
-            curriculum = parsed;
+            extraActivities = parsed;
             effectiveBody = ax.body;
             break;
           }
@@ -1438,7 +1751,33 @@ export async function fetchSingleEpuService(
     }
   }
 
+  // Exact live AJAX loader for Ghi chú nhắc nhở sinh viên (`GetDanhSachThongBaoNhacNho`)
+  let reminders: ReminderItem[] | undefined;
+  if (serviceId === "reminder") {
+    const collected: ReminderItem[] = [];
+    for (const [code, group] of [
+      ["1", "UNREAD"],
+      ["2", "EXPIRED"],
+    ] as const) {
+      const ax = await fetchPortalPath(
+        portalUrl,
+        cookieMap,
+        "/SinhVien/GetDanhSachThongBaoNhacNho",
+        {
+          method: "POST",
+          contentType: "application/x-www-form-urlencoded; charset=UTF-8",
+          body: new URLSearchParams({ SoLuongBaiViet: "50", TrangThaiHetHan: code }).toString(),
+        }
+      );
+      if (ax.status === 200 && ax.body.length > 40) {
+        collected.push(...parseEpuNhacNhoHtml(ax.body, group));
+      }
+    }
+    reminders = collected.length > 0 ? collected : parseEpuHtmlReminders(r.body);
+  }
+
   const page = buildPageSnapshot(serviceId, meta.path, r.status, effectiveBody);
+  if (debtOffsetTables) page.tables = debtOffsetTables;
   const out: {
     ok: boolean;
     page: PortalPageData;
@@ -1449,6 +1788,8 @@ export async function fetchSingleEpuService(
     curriculum?: CurriculumItem[];
     conduct?: ConductRecord[];
     achievements?: AchievementItem[];
+    extraActivities?: ExtraActivityItem[];
+  studentDetails?: StudentDetailField[];
     receipts?: ReceiptItem[];
     reminders?: ReminderItem[];
     message: string;
@@ -1457,18 +1798,20 @@ export async function fetchSingleEpuService(
     page,
     slots,
     curriculum,
+    tuition,
+    extraActivities,
+    reminders,
     message: `Đã đồng bộ ${meta.title} từ sv.epu.edu.vn.`,
   };
 
   if (serviceId === "grades") out.grades = parseEpuHtmlGrades(r.body);
   else if (serviceId === "attendance") out.attendance = parseEpuHtmlAttendance(r.body);
-  else if (serviceId === "tuition" || serviceId === "debt") out.tuition = parseEpuHtmlTuition(r.body);
   else if (serviceId === "conduct") out.conduct = parseEpuHtmlConduct(r.body);
-  else if (serviceId === "achievements" || serviceId === "extra_register") {
+  else if (serviceId === "achievements") {
     out.achievements = parseEpuHtmlActivities(r.body);
   } else if (serviceId === "receipt" || serviceId === "receipt_single") {
     out.receipts = parseEpuHtmlReceipts(r.body);
-  } else if (serviceId === "reminder") out.reminders = parseEpuHtmlReminders(r.body);
+  }
 
   return out;
 }
@@ -1487,6 +1830,8 @@ export async function fetchEpuLiveData(
     curriculum: [],
     conduct: [],
     achievements: [],
+    extraActivities: [],
+    studentDetails: [],
     receipts: [],
     registeredCourses: [],
     reminders: [],
@@ -1560,6 +1905,7 @@ export async function fetchEpuLiveData(
     "curriculum",
     "conduct",
     "achievements",
+    "extra_register",
     "receipt",
     "receipt_single",
     "reminder",
@@ -1585,6 +1931,8 @@ export async function fetchEpuLiveData(
     if (res.curriculum?.length) result.curriculum.push(...res.curriculum);
     if (res.conduct?.length) result.conduct.push(...res.conduct);
     if (res.achievements?.length) result.achievements.push(...res.achievements);
+    if (res.studentDetails?.length) result.studentDetails = res.studentDetails;
+    if (res.extraActivities?.length) result.extraActivities.push(...res.extraActivities);
     if (res.receipts?.length) result.receipts.push(...res.receipts);
     if (res.reminders?.length) result.reminders.push(...res.reminders);
 
